@@ -26,6 +26,11 @@ function selectVideo(source){
   url=source;ref.src=source??'';
   status('Video selected. Analyze the routine before playing.');updateControls();
 }
+function applyView(){
+  webcam.style.opacity=$('viewMode').value==='avatar'?'0':$('viewMode').value==='camera'?'1':'.25';
+}
+$('viewMode').onchange=applyView;
+applyView();
 async function models(){
   if(referenceModel)return;
   status('Loading the local pose model…');
@@ -146,10 +151,15 @@ function paint(canvas,pose,time,showTargets){
   canvas.width=640;canvas.height=360;
   const ctx=canvas.getContext('2d'),xy=p=>[320+p.x*90,125-p.y*90];
   ctx.lineWidth=3;ctx.strokeStyle='#84e7c3';
-  if(pose){
-    for(const [i,j] of limbs){
+  if(pose && (!showTargets || $('viewMode').value!=='camera')){
+    for(const [i,j] of [...limbs,[11,12],[23,24]]){
       if(!pose[i].visible||!pose[j].visible)continue;
       ctx.beginPath();ctx.moveTo(...xy(pose[i]));ctx.lineTo(...xy(pose[j]));ctx.stroke();
+    }
+    if(pose[0].visible && pose[11].visible && pose[12].visible){
+      const neck={x:(pose[11].x+pose[12].x)/2,y:(pose[11].y+pose[12].y)/2};
+      ctx.beginPath();ctx.moveTo(...xy(neck));ctx.lineTo(...xy(pose[0]));ctx.stroke();
+      ctx.beginPath();ctx.arc(...xy(pose[0]),14,0,Math.PI*2);ctx.stroke();
     }
     for(const hand of [15,16])if(pose[hand].visible){ctx.fillStyle=hand===15?'#ff83bb':'#65dcff';ctx.beginPath();ctx.arc(...xy(pose[hand]),9,0,7);ctx.fill();}
   }
