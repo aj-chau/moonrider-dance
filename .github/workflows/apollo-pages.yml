@@ -1,4 +1,4 @@
-name: Deploy Apollo to GitHub Pages
+name: Deploy Apollo Dance to GitHub Pages
 on:
   push:
     branches: [apollo-dance]
