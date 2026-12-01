@@ -1,34 +1,39 @@
-<!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="utf-8">
-    <title>Moon Rider</title>
-    <meta name="og:title" content="Moon Rider">
-    <meta name="twitter:title" content="Moon Rider">
-
-    <meta name="description" content="A free and open source VR music visualization website. Surf the musical road among the stars, moon, and lights.">
-    <meta name="og:description" content="A free and open source VR music visualization website. Surf the musical road among the stars, moon, and lights.">
-    <meta name="twitter:description" content="A free and open source VR music visualization website. Surf the musical road among the stars, moon, and lights.">
-    <meta name="twitter:card" content="summary">
-
-    <meta property="og:image" content="https://supermedium.com/moonrider/assets/img/splash.jpg">
-    <meta property="twitter:image" content="https://supermedium.com/moonrider/assets/img/splash.jpg">
-
-    <link rel="shortcut icon" href="assets/img/favicon.png" type="image/x-icon">
-    <script src="https://cdn.jsdelivr.net/gh/aframevr/aframe@2c4509aa1a9a3c447c08be9facfea0c7d6a9e156/dist/aframe-master.min.js"></script>
-    <script>
-      window.gtag = function () {};
-      window.addEventListener('leaderboardsubmit', event => event.stopImmediatePropagation(), true);
-    </script>
-    <script src="build/build.js?v=3"></script>
-    <script defer src="apollo/plugin.js"></script>
-  </head>
-  <body>
-    <div id="app"></div>
-    <div id="vrButton" title="Enter VR / Fullscreen"><p>Click Here to Enter VR</p></div>
-
-    <div id="brokenNotice" style="position: fixed; top: 0; left: 0; right: 0; background: rgba(30, 30, 30, 0.8); padding: 10px">
-      <p style="font-family: monospace; color: #FAFAFA; text-align: center">v3.0: Update to new beatmap format. Thanks to <a href="https://sidequestvr.com/" style="color: rgb(221,132,195)">Sidequest</a> sponsorship and <a href="https://github.com/redsolver" style="color: rgb(221,132,195)">redsolver</a> technical prowess. Enjoy! Chat with us on moonrider.xyz/discord</p>
-    </div>
-  </body>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Apollo Dance · Experiment</title>
+<style>
+:root{color-scheme:dark;font:18px system-ui;background:#101923;color:#edf6fa}
+main{max-width:960px;margin:5vh auto;padding:24px}
+h1{font-size:clamp(32px,6vw,60px);margin-bottom:12px}
+p{line-height:1.6;color:#c5d8df}a{color:#7be4cc}
+video{display:block;width:100%;max-height:65vh;background:#071017;margin-top:24px;border-radius:12px}
+input{font:inherit;max-width:100%}
+</style>
+<main>
+<small>APOLLO DANCE · EXPERIMENT</small>
+<h1>Bring your own dance clip</h1>
+<p>Select Squirrels.mp4 from your computer to preview it here. Your video stays on your device.</p>
+<label>Reference video <input id="file" type="file" accept="video/*"></label>
+<video id="video" controls playsinline></video>
+<p id="status" role="status">Choose a video to begin.</p>
+<p>This preview is the starting point for the dance experiment. Choreography extraction and dance scoring are still to be built.</p>
+<a href="./game.html?apollo=1">Open the experimental Moon Rider base</a>
+</main>
+<script>
+const file=document.querySelector('#file'),video=document.querySelector('#video'),status=document.querySelector('#status');
+let objectURL;
+file.addEventListener('change',()=>{
+  const selected=file.files[0];
+  if(!selected)return;
+  video.pause();
+  if(objectURL)URL.revokeObjectURL(objectURL);
+  objectURL=URL.createObjectURL(selected);
+  video.src=objectURL;
+  status.textContent=selected.name+' · loaded locally';
+});
+video.addEventListener('error',()=>{status.textContent='This browser could not play the video. Try an MP4 encoded with H.264.';});
+window.addEventListener('pagehide',()=>{if(objectURL)URL.revokeObjectURL(objectURL);});
+</script>
 </html>
