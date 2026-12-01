@@ -3,6 +3,12 @@ import {normalize,similarity,targetsFrom,segmentDistance,limbs} from './dance-co
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
 const status=text=>$('status').textContent=text;
+$('stageSize').oninput=()=>document.documentElement.style.setProperty('--stage-height',$('stageSize').value+'svh');
+$('fullscreen').onclick=async()=>{
+  try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}
+  catch{status('Fullscreen is unavailable in this browser.');}
+};
+
 function applySpeed(){
   ref.playbackRate=Number($('speed').value);
   ref.preservesPitch=true;
@@ -177,27 +183,48 @@ function score(pose,time,now){
   status(matches.length?'Tracking · match the pose and wrist targets':'Tracking uncertain · show your shoulders, hips, and limbs');
 }
 function paint(canvas,pose,time,showTargets){
-  canvas.width=640;canvas.height=360;
-  const ctx=canvas.getContext('2d'),xy=p=>[320+p.x*90,125-p.y*90];
-  ctx.lineWidth=3;ctx.strokeStyle='#84e7c3';
+  const width=Math.round(canvas.clientWidth),height=Math.round(canvas.clientHeight);
+  if(!width||!height)return;
+  const ratio=Math.min(devicePixelRatio||1,2);
+  if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);}
+  const ctx=canvas.getContext('2d');
+  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
+  const unit=Math.min(width/5.8,height/6);
+  const xy=p=>[width/2+p.x*unit,height*.25-p.y*unit];
+  const circle=(p,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(...xy(p),r,0,Math.PI*2);ctx.fill();};
+  ctx.lineCap='round';ctx.lineJoin='round';
   if(pose && (!showTargets || $('viewMode').value!=='camera')){
-    for(const [i,j] of [...limbs,[11,12],[23,24]]){
+    // A soft shirt follows the shoulder and hip polygon.
+    if([11,12,23,24].every(i=>pose[i].visible)){
+      ctx.fillStyle='#ffda53';ctx.beginPath();
+      [11,12,24,23].forEach((i,n)=>n?ctx.lineTo(...xy(pose[i])):ctx.moveTo(...xy(pose[i])));
+      ctx.closePath();ctx.fill();
+    }
+    for(const [i,j] of limbs){
       if(!pose[i].visible||!pose[j].visible)continue;
-      ctx.beginPath();ctx.moveTo(...xy(pose[i]));ctx.lineTo(...xy(pose[j]));ctx.stroke();
+      ctx.strokeStyle=i>=23?'#a18aff':i%2?'#ff81bd':'#66e6ff';
+      ctx.lineWidth=unit*.23;ctx.beginPath();ctx.moveTo(...xy(pose[i]));ctx.lineTo(...xy(pose[j]));ctx.stroke();
+      circle(pose[j],unit*.13,ctx.strokeStyle);
     }
-    if(pose[0].visible && pose[11].visible && pose[12].visible){
-      const neck={x:(pose[11].x+pose[12].x)/2,y:(pose[11].y+pose[12].y)/2};
-      ctx.beginPath();ctx.moveTo(...xy(neck));ctx.lineTo(...xy(pose[0]));ctx.stroke();
-      ctx.beginPath();ctx.arc(...xy(pose[0]),14,0,Math.PI*2);ctx.stroke();
+    for(const foot of [27,28])if(pose[foot].visible)circle(pose[foot],unit*.19,'#fcfcff');
+    if(pose[0].visible){
+      const face=pose[0],radius=unit*.38;
+      circle(face,radius+unit*.06,'#a18aff');circle(face,radius,'#ffe0ac');
+      const [x,y]=xy(face);
+      ctx.fillStyle='#35214e';
+      for(const offset of [-.12,.12]){ctx.beginPath();ctx.arc(x+unit*offset,y-unit*.06,unit*.045,0,Math.PI*2);ctx.fill();}
+      ctx.strokeStyle='#b94a6c';ctx.lineWidth=Math.max(2,unit*.035);ctx.beginPath();ctx.arc(x,y+unit*.03,unit*.13,0,Math.PI);ctx.stroke();
     }
-    for(const hand of [15,16])if(pose[hand].visible){ctx.fillStyle=hand===15?'#ff83bb':'#65dcff';ctx.beginPath();ctx.arc(...xy(pose[hand]),9,0,7);ctx.fill();}
+    for(const hand of [15,16])if(pose[hand].visible){
+      circle(pose[hand],unit*.21,'white');circle(pose[hand],unit*.16,hand===15?'#ff55ab':'#40dfff');
+    }
   }
   if(showTargets)for(const t of targets){
     const remaining=(t.t-time)/ref.playbackRate;
     if(t.state!=='pending'||remaining<-.2||remaining>1)continue;
     ctx.strokeStyle=t.hand===15?'#ff83bb':'#65dcff';ctx.lineWidth=4;
-    ctx.beginPath();ctx.arc(...xy(t),15+Math.max(0,remaining)*35,0,7);ctx.stroke();
-    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(...xy(t),15,0,7);ctx.stroke();ctx.globalAlpha=1;
+    ctx.beginPath();ctx.arc(...xy(t),unit*(.25+Math.max(0,remaining)*.6),0,7);ctx.stroke();
+    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(...xy(t),unit*.25,0,7);ctx.stroke();ctx.globalAlpha=1;
   }
 }
 function tick(now){
