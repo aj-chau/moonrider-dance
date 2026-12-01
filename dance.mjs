@@ -2,6 +2,7 @@ import {FilesetResolver,PoseLandmarker} from './apollo/tracker/assets/vision_bun
 import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs} from './dance-core.mjs';
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
+const detectionFrame=document.createElement('canvas'),detectionContext=detectionFrame.getContext('2d');
 let debugMode=false,rawPose=null,measurements=[],debugUpdated=0,previousCapture=0;
 let calibration=null,bodyTransform={x:0,y:0,scale:1},lastDetection=0,videoCallback=null;
 $('recenter').onclick=()=>{calibration=null;lastPose=null;status('Face forward to center your avatar');};
@@ -87,8 +88,8 @@ async function models(){
   const options={baseOptions:{modelAssetPath:'./apollo/tracker/assets/pose.task'},numPoses:1};
   referenceModel=await PoseLandmarker.createFromOptions(files,{...options,runningMode:'IMAGE'});
   try{
-    try{liveModel=await PoseLandmarker.createFromOptions(files,{...options,baseOptions:{...options.baseOptions,delegate:'GPU'},runningMode:'VIDEO'});}
-    catch{liveModel=await PoseLandmarker.createFromOptions(files,{...options,runningMode:'VIDEO'});}
+    try{liveModel=await PoseLandmarker.createFromOptions(files,{...options,baseOptions:{modelAssetPath:'./apollo/tracker/assets/pose-full.task',delegate:'GPU'},runningMode:'VIDEO'});}
+    catch{liveModel=await PoseLandmarker.createFromOptions(files,{...options,baseOptions:{modelAssetPath:'./apollo/tracker/assets/pose-full.task'},runningMode:'VIDEO'});}
   }
   catch(e){referenceModel.close();referenceModel=null;throw e;}
 }
@@ -276,7 +277,13 @@ function paint(canvas,pose,time,showTargets){
   }
 }
 function detectCamera(now){
-  const start=performance.now(),raw=liveModel.detectForVideo(webcam,now).landmarks[0];
+  const start=performance.now();
+  let input=webcam;
+  if(debugMode){
+    if(detectionFrame.width!==webcam.videoWidth || detectionFrame.height!==webcam.videoHeight){detectionFrame.width=webcam.videoWidth;detectionFrame.height=webcam.videoHeight;}
+    detectionContext.drawImage(webcam,0,0);input=detectionFrame;
+  }
+  const raw=liveModel.detectForVideo(input,now).landmarks[0];
   rawPose=raw;
   const aspect=webcam.videoWidth/webcam.videoHeight;
   latestPose=normalize(raw,aspect);
@@ -290,7 +297,7 @@ function detectCamera(now){
   if(now-lastDetection>0)$('trackingStats').textContent=Math.round(1000/(now-lastDetection))+' pose FPS · '+Math.round(elapsed)+' ms inference';
   if(debugMode){
     measurements.push({at:Math.round(now),interval:previousCapture?now-previousCapture:null,inferenceMs:elapsed,detected:!!raw,
-      joints:raw?Object.fromEntries([0,11,12,13,14,15,16,23,24,25,26,27,28].map(i=>[i,{x:raw[i].x,y:raw[i].y,confidence:raw[i].visibility}])):null});
+      joints:raw?Object.fromEntries([11,12,13,14,15,16,23,24,25,26,27,28].map(i=>[i,{x:raw[i].x,y:raw[i].y,confidence:raw[i].visibility}])):null});
     if(measurements.length>1800)measurements.shift();
   }
   previousCapture=now;
@@ -311,6 +318,9 @@ function paintDebug(now){
   const vw=(webcam.videoWidth||640)*scale,vh=(webcam.videoHeight||480)*scale;
   const xy=p=>[(w-vw)/2+(1-p.x)*vw,(h-vh)/2+p.y*vh];
   const fresh=stream && now-lastDetection<250;
+  if(fresh && detectionFrame.width){
+    ctx.save();ctx.translate((w+vw)/2,(h-vh)/2);ctx.scale(-1,1);ctx.drawImage(detectionFrame,0,0,vw,vh);ctx.restore();
+  }
   if(fresh && rawPose){
     ctx.lineWidth=3;
     for(const [i,j] of [...limbs,[11,12],[23,24]]){
@@ -318,7 +328,7 @@ function paintDebug(now){
       ctx.strokeStyle=Math.min(rawPose[i].visibility,rawPose[j].visibility)>.5?'#65ffbd':'#ffbf47';
       ctx.beginPath();ctx.moveTo(...xy(rawPose[i]));ctx.lineTo(...xy(rawPose[j]));ctx.stroke();
     }
-    rawPose.forEach(p=>{if(p.visibility<.25)return;ctx.fillStyle=p.visibility>.5?'#65ffbd':'#ffbf47';ctx.beginPath();ctx.arc(...xy(p),4,0,7);ctx.fill();});
+    rawPose.forEach((p,i)=>{if(i<11 || p.visibility<.25)return;ctx.fillStyle=p.visibility>.5?'#65ffbd':'#ffbf47';ctx.beginPath();ctx.arc(...xy(p),4,0,7);ctx.fill();});
     ctx.font='bold 14px system-ui';
     for(const [i,label] of [[15,'L wrist'],[16,'R wrist']]){
       const [x,y]=xy(rawPose[i]);ctx.fillStyle='black';ctx.fillRect(x+8,y-16,120,23);ctx.fillStyle='white';ctx.fillText(label+' '+Math.round(rawPose[i].visibility*100)+'%',x+12,y);
@@ -328,7 +338,7 @@ function paintDebug(now){
     debugUpdated=now;const recent=measurements.slice(-90),gaps=recent.filter(v=>v.interval);
     const average=(items,key)=>items.length?items.reduce((s,v)=>s+v[key],0)/items.length:0;
     const gap=average(gaps,'interval'),detected=recent.filter(v=>v.detected).length;
-    $('debugStats').textContent=(!stream?'Camera off':!fresh?'Waiting for fresh camera frames':rawPose?'Body detected':'Body not detected')+
+    $('debugStats').textContent=(!stream?'Camera off':!fresh?'Waiting for fresh camera frames':rawPose?'Body detected · Full model':'Body not detected · Full model')+
       '\nCamera '+(webcam.videoWidth||0)+' × '+(webcam.videoHeight||0)+' · Pose '+(gap?(1000/gap).toFixed(1):'—')+' FPS · Inference '+average(recent,'inferenceMs').toFixed(1)+' ms'+
       '\nLast result '+(fresh?Math.round(now-lastDetection)+' ms ago':'stale')+' · Detection '+(recent.length?Math.round(detected/recent.length*100):0)+'% · Gaps >100 ms '+gaps.filter(v=>v.interval>100).length+
       '\nLocal measurement samples '+measurements.length+' / 1800';
