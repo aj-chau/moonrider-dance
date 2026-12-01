@@ -3,6 +3,29 @@ import {normalize,similarity,targetsFrom,segmentDistance,limbs} from './dance-co
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
 const status=text=>$('status').textContent=text;
+function applySpeed(){
+  ref.playbackRate=Number($('speed').value);
+  ref.preservesPitch=true;
+  $('speedValue').textContent=ref.playbackRate.toFixed(2)+'×';
+  lastPose=null;
+}
+$('speed').oninput=applySpeed;
+ref.addEventListener('loadedmetadata',applySpeed);
+fetch('./demos.json').then(r=>{if(!r.ok)throw Error('Demo catalog unavailable');return r.json();}).then(demos=>{
+  for(const demo of demos) $('demo').add(new Option(demo.title,demo.src));
+  $('demoLabel').hidden=!demos.length;
+}).catch(()=>{});
+$('demo').onchange=()=>{
+  if(!$('demo').value)return;
+  $('file').value='';
+  selectVideo(new URL($('demo').value,location.href).href);
+};
+function selectVideo(source){
+  pause();samples=[];targets=[];reset();
+  if(url?.startsWith('blob:'))URL.revokeObjectURL(url);
+  url=source;ref.src=source??'';
+  status('Video selected. Analyze the routine before playing.');updateControls();
+}
 async function models(){
   if(referenceModel)return;
   status('Loading the local pose model…');
@@ -17,6 +40,7 @@ function updateControls(){
   $('play').disabled=!samples.length||!stream||busy||running;
   $('stop').disabled=!running;
   $('file').disabled=busy||running;
+  $('demo').disabled=busy||running;
   $('camera').disabled=!!stream||busy;
 }
 function pause(){
@@ -32,11 +56,10 @@ function metrics(){
   const combined=dance!==null&&rhythm!==null?Math.round((dance+rhythm)/2):null;
   $('metrics').textContent='Dance '+(dance??'—')+'% · Targets '+hits+'/'+(hits+misses)+' · Combo '+combo+' · Combined '+(combined??'—');
 }
-$('file').onchange=async()=>{
-  pause();samples=[];targets=[];reset();
-  if(url)URL.revokeObjectURL(url);
-  const file=$('file').files[0];url=file?URL.createObjectURL(file):null;
-  ref.src=url??'';status('Video selected. Analyze the routine before playing.');updateControls();
+$('file').onchange=()=>{
+  $('demo').value='';
+  const file=$('file').files[0];
+  selectVideo(file?URL.createObjectURL(file):null);
 };
 ref.onerror=()=>status('The video could not be decoded. Try an H.264 MP4.');
 function seek(t){
@@ -95,24 +118,24 @@ ref.onended=()=>{
   $('result').textContent='Finished · '+hits+' targets hit · '+misses+' missed · '+skipped+' unscored during tracking loss · best combo '+peak+'. Play routine to retry.';
 };
 function score(pose,time,now){
-  const nearby=samples.filter(s=>Math.abs(s.t-time)<=.18);
+  const nearby=samples.filter(s=>Math.abs(s.t-time)<=.18*ref.playbackRate);
   const matches=nearby.map(s=>similarity(pose,s.pose,$('focus').value==='full')).filter(v=>v!==null);
   if(matches.length){const weight=Math.min(.15,Math.max(0,(now-lastAt)/1000));total+=Math.max(...matches)*weight;judged+=weight;}
   const continuous=pose && lastPose && now-lastAt<180;
   for(const target of targets){
     if(target.state!=='pending')continue;
-    if(time>target.t+.20){
+    if(time>target.t+.20*ref.playbackRate){
       target.state=target.observed?'miss':'skipped';
       if(target.observed){misses++;combo=0;}else skipped++;
       continue;
     }
-    if(Math.abs(time-target.t)>.20)continue;
+    if(Math.abs(time-target.t)>.20*ref.playbackRate)continue;
     const wrist=pose?.[target.hand];
     if(!wrist?.visible)continue;
     target.observed=true;
     const before=continuous && lastPose[target.hand].visible?lastPose[target.hand]:wrist;
     const speed=continuous?Math.hypot(wrist.x-before.x,wrist.y-before.y)*1000/Math.max(1,now-lastAt):0;
-    if(speed>.4 && segmentDistance(target,before,wrist)<.42){
+    if(speed>.4*ref.playbackRate && segmentDistance(target,before,wrist)<.42){
       target.state='hit';hits++;combo++;peak=Math.max(peak,combo);
     }
   }
@@ -131,7 +154,7 @@ function paint(canvas,pose,time,showTargets){
     for(const hand of [15,16])if(pose[hand].visible){ctx.fillStyle=hand===15?'#ff83bb':'#65dcff';ctx.beginPath();ctx.arc(...xy(pose[hand]),9,0,7);ctx.fill();}
   }
   if(showTargets)for(const t of targets){
-    const remaining=t.t-time;
+    const remaining=(t.t-time)/ref.playbackRate;
     if(t.state!=='pending'||remaining<-.2||remaining>1)continue;
     ctx.strokeStyle=t.hand===15?'#ff83bb':'#65dcff';ctx.lineWidth=4;
     ctx.beginPath();ctx.arc(...xy(t),15+Math.max(0,remaining)*35,0,7);ctx.stroke();

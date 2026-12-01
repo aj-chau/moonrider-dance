@@ -24,7 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p site/{build,assets,apollo/tracker/assets/wasm}
-          cp LICENSE index.html game.html dance.mjs dance-core.mjs site/
+          cp LICENSE index.html game.html dance.mjs dance-core.mjs demos.json site/
+          if [ -d demos ]; then cp -R demos site/; fi
           cp -R assets/{fonts,img,models,sounds} site/assets/
           rm -f site/assets/img/envmap.psd
           cp apollo/plugin.js site/apollo/
