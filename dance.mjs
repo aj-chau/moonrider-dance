@@ -11,14 +11,29 @@ function applySpeed(){
 }
 $('speed').oninput=applySpeed;
 ref.addEventListener('loadedmetadata',applySpeed);
+let catalog=[];
 fetch('./demos.json').then(r=>{if(!r.ok)throw Error('Demo catalog unavailable');return r.json();}).then(demos=>{
+  catalog=demos;
   for(const demo of demos) $('demo').add(new Option(demo.title,demo.src));
   $('demoLabel').hidden=!demos.length;
 }).catch(()=>{});
-$('demo').onchange=()=>{
+$('demo').onchange=async()=>{
   if(!$('demo').value)return;
   $('file').value='';
   selectVideo(new URL($('demo').value,location.href).href);
+  const selected=url, entry=catalog.find(d=>new URL(d.src,location.href).href===selected);
+  if(!entry?.analysis)return;
+  busy=true;updateControls();status('Loading routine…');
+  try{
+    const response=await fetch(entry.analysis);
+    if(!response.ok)throw Error('Routine data unavailable. Use Analyze to rebuild it.');
+    const data=await response.json();
+    if(data.version!==1 || !Array.isArray(data.samples) || !data.samples.length || !Array.isArray(data.targets))throw Error('Routine data incompatible. Analyze this video again.');
+    if(url!==selected)return;
+    samples=data.samples;targets=data.targets;reset();status('Ready to dance');
+  }catch(e){status(e.message);}
+  finally{busy=false;updateControls();}
+
 };
 function selectVideo(source){
   pause();samples=[];targets=[];reset();
@@ -42,6 +57,7 @@ async function models(){
 }
 function updateControls(){
   $('analyze').disabled=!url||busy||running;
+  $('export').disabled=!samples.length||busy||running;
   $('play').disabled=!samples.length||!stream||busy||running;
   $('stop').disabled=!running;
   $('file').disabled=busy||running;
@@ -66,6 +82,11 @@ $('file').onchange=()=>{
   const file=$('file').files[0];
   selectVideo(file?URL.createObjectURL(file):null);
 };
+$('export').onclick=()=>{
+  const data={version:1,interval:.125,duration:ref.duration,samples,targets:targets.map(({t,hand,x,y})=>({t,hand,x,y,state:'pending'}))};
+  const link=document.createElement('a'),download=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  link.href=download;link.download='routine.pose.json';link.click();setTimeout(()=>URL.revokeObjectURL(download),1000);
+};
 ref.onerror=()=>status('The video could not be decoded. Try an H.264 MP4.');
 function seek(t){
   return new Promise((resolve,reject)=>{
@@ -81,10 +102,18 @@ $('analyze').onclick=async()=>{
   try{
     await models();
     if(!Number.isFinite(ref.duration)||ref.duration<=0)throw Error('Wait for the video to load, then analyze again.');
+    if(!url.startsWith("blob:")){
+      const response=await fetch(url);if(!response.ok)throw Error("Video download failed");
+      url=URL.createObjectURL(await response.blob());
+      await new Promise((resolve,reject)=>{ref.onloadeddata=resolve;ref.onerror=()=>reject(Error("Video decoding failed"));ref.src=url;});
+    }
     const aspect=ref.videoWidth/ref.videoHeight;
+    const snapshot=document.createElement("canvas");snapshot.width=ref.videoWidth;snapshot.height=ref.videoHeight;
+    const capture=snapshot.getContext("2d");
     for(let t=0;t<ref.duration-.04;t+=.125){
       await seek(t);
-      const pose=normalize(referenceModel.detect(ref).landmarks[0],aspect);
+      capture.drawImage(ref,0,0);
+      const pose=normalize(referenceModel.detect(snapshot).landmarks[0],aspect);
       samples.push({t,pose});
       status('Analyzing choreography · '+Math.round(t/ref.duration*100)+'%');
       await new Promise(resolve=>setTimeout(resolve,0));
