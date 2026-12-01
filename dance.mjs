@@ -2,6 +2,8 @@ import {FilesetResolver,PoseLandmarker} from './apollo/tracker/assets/vision_bun
 import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs} from './dance-core.mjs';
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
+let calibration=null,bodyTransform={x:0,y:0,scale:1},lastDetection=0,videoCallback=null;
+$('recenter').onclick=()=>{calibration=null;lastPose=null;status('Face forward to center your avatar');};
 let points=0,best=0,bursts=[],scoreKey='';
 function readBest(){
   scoreKey='dance-best-v2:'+($('demo').value || (($('file').files[0]?.name??'custom')+':'+($('file').files[0]?.size??0)));
@@ -148,13 +150,15 @@ $('camera').onclick=async()=>{
   try{
     await models();
     stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false});
-    webcam.srcObject=stream;await webcam.play();lastVideo=-1;
+    webcam.srcObject=stream;await webcam.play();lastVideo=-1;calibration=null;
+    if(webcam.requestVideoFrameCallback)videoCallback=webcam.requestVideoFrameCallback(cameraFrame);
     stream.getVideoTracks()[0].onended=release;
     status('Camera ready. Keep shoulders, hips, and wrists visible.');
   }catch(e){release();status(e.message);}
   finally{busy=false;updateControls();}
 };
 function release(){
+  if(videoCallback!==null)webcam.cancelVideoFrameCallback?.(videoCallback);videoCallback=null;
   pause();stream?.getTracks().forEach(t=>t.stop());stream=null;webcam.srcObject=null;latestPose=null;updateControls();
 }
 $('release').onclick=release;
@@ -200,7 +204,8 @@ function paint(canvas,pose,time,showTargets){
   const ctx=canvas.getContext('2d');
   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
   const unit=Math.min(width/5.8,height/6);
-  const xy=p=>[width/2+p.x*unit,height*.25-p.y*unit];
+  const transform=showTargets?bodyTransform:{x:0,y:0,scale:1};
+  const xy=p=>[width/2+(p.x*transform.scale+transform.x)*unit,height*.25-(p.y*transform.scale+transform.y)*unit];
   const circle=(p,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(...xy(p),r,0,Math.PI*2);ctx.fill();};
   ctx.lineCap='round';ctx.lineJoin='round';
   if(pose && (!showTargets || $('viewMode').value!=='camera')){
@@ -254,13 +259,32 @@ function paint(canvas,pose,time,showTargets){
     }
   }
 }
+function detectCamera(now){
+  const start=performance.now(),raw=liveModel.detectForVideo(webcam,now).landmarks[0];
+  const aspect=webcam.videoWidth/webcam.videoHeight;
+  latestPose=normalize(raw,aspect);
+  if(latestPose){
+    const cx=(raw[11].x+raw[12].x)/2,cy=(raw[11].y+raw[12].y)/2;
+    const span=Math.hypot((raw[11].x-raw[12].x)*aspect,raw[11].y-raw[12].y);
+    calibration??={cx,cy,span};
+    bodyTransform={x:(calibration.cx-cx)*aspect/calibration.span,y:(calibration.cy-cy)/calibration.span,scale:span/calibration.span};
+  }
+  const elapsed=performance.now()-start;
+  if(now-lastDetection>0)$('trackingStats').textContent=Math.round(1000/(now-lastDetection))+' pose FPS · '+Math.round(elapsed)+' ms inference';
+  lastDetection=now;
+  if(running)score(latestPose,ref.currentTime,now);
+}
+function cameraFrame(now){
+  try{if(stream&&liveModel&&!busy&&webcam.readyState>=2)detectCamera(now);}
+  catch(e){pause();status(e.message);}
+  if(stream)videoCallback=webcam.requestVideoFrameCallback(cameraFrame);
+}
 function tick(now){
   try{
-    if(stream&&liveModel&&!busy&&webcam.readyState>=2&&lastVideo!==webcam.currentTime){
-      lastVideo=webcam.currentTime;
-      latestPose=normalize(liveModel.detectForVideo(webcam,now).landmarks[0],webcam.videoWidth/webcam.videoHeight);
-      if(running)score(latestPose,ref.currentTime,now);
+    if(!webcam.requestVideoFrameCallback && stream&&liveModel&&!busy&&webcam.readyState>=2&&lastVideo!==webcam.currentTime){
+      lastVideo=webcam.currentTime;detectCamera(now);
     }
+    if(now-lastDetection>250)latestPose=null;
     paint($('overlay'),latestPose,ref.currentTime,true);
 
   }catch(e){pause();status(e.message);}
