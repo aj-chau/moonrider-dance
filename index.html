@@ -1,39 +1,14 @@
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Apollo Dance · Experiment</title>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Apollo Dance</title>
 <style>
-:root{color-scheme:dark;font:18px system-ui;background:#101923;color:#edf6fa}
-main{max-width:960px;margin:5vh auto;padding:24px}
-h1{font-size:clamp(32px,6vw,60px);margin-bottom:12px}
-p{line-height:1.6;color:#c5d8df}a{color:#7be4cc}
-video{display:block;width:100%;max-height:65vh;background:#071017;margin-top:24px;border-radius:12px}
-input{font:inherit;max-width:100%}
+:root{color-scheme:dark;font:17px system-ui;background:#0b1521;color:#edf6fa}main{max-width:1200px;margin:auto;padding:24px}h1{margin:8px 0}p{line-height:1.5;color:#bacdd9}button,input,select{font:inherit;padding:8px;max-width:100%}button{background:#245b66;border:0;border-radius:6px;cursor:pointer}button:disabled{opacity:.4}section{display:grid;grid-template-columns:1fr 1fr;gap:16px}.view{position:relative;background:#050c15;border-radius:12px;overflow:hidden}video,canvas{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}.view canvas{position:absolute;inset:0;height:100%}.mirror{transform:scaleX(-1)}#webcam{opacity:.25}#referenceOverlay{display:none}.controls{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}#metrics{font-size:22px;color:#79e5ce}#status{min-height:48px}a{color:#79e5ce}@media(max-width:700px){section{grid-template-columns:1fr}}
 </style>
-<main>
-<small>APOLLO DANCE · EXPERIMENT</small>
-<h1>Bring your own dance clip</h1>
-<p>Select Squirrels.mp4 from your computer to preview it here. Your video stays on your device.</p>
-<label>Reference video <input id="file" type="file" accept="video/*"></label>
-<video id="video" controls playsinline></video>
-<p id="status" role="status">Choose a video to begin.</p>
-<p>This preview is the starting point for the dance experiment. Choreography extraction and dance scoring are still to be built.</p>
-<a href="./game.html?apollo=1">Open the experimental Moon Rider base</a>
-</main>
-<script>
-const file=document.querySelector('#file'),video=document.querySelector('#video'),status=document.querySelector('#status');
-let objectURL;
-file.addEventListener('change',()=>{
-  const selected=file.files[0];
-  if(!selected)return;
-  video.pause();
-  if(objectURL)URL.revokeObjectURL(objectURL);
-  objectURL=URL.createObjectURL(selected);
-  video.src=objectURL;
-  status.textContent=selected.name+' · loaded locally';
-});
-video.addEventListener('error',()=>{status.textContent='This browser could not play the video. Try an MP4 encoded with H.264.';});
-window.addEventListener('pagehide',()=>{if(objectURL)URL.revokeObjectURL(objectURL);});
-</script>
-</html>
+<main><small>APOLLO DANCE · LOCAL MOTION SCORING</small><h1>Follow the dancer. Hit the movement.</h1>
+<p>Choose a clip with one human dancer fully visible. Analyze it once, enable your webcam, then follow the mirrored dancer. Pink targets use your left wrist and cyan targets use your right. Target rings shrink toward the movement cue. The bright skeleton is centered and scaled for matching.</p>
+<div class="controls"><input id="file" type="file" accept="video/*" aria-label="Dance video"><button id="analyze" disabled>Analyze routine</button><button id="camera">Enable camera</button><button id="play" disabled>Play routine</button><button id="stop" disabled>Pause</button><button id="release">Turn camera off</button></div>
+<label>Scoring focus <select id="focus"><option value="upper">Upper body</option><option value="full">Full body</option></select></label>
+<p id="status" role="status">Your video and camera images stay on this device.</p><div id="metrics" aria-live="polite">Dance — · Targets 0/0 · Combo 0</div>
+<section><div><h2>Reference</h2><div class="view"><video id="reference" class="mirror" playsinline preload="auto"></video><canvas id="referenceOverlay"></canvas></div></div>
+<div><h2>Your movement + rhythm targets</h2><div class="view"><video id="webcam" class="mirror" muted playsinline></video><canvas id="overlay"></canvas></div></div></section>
+<p id="result">Moon Rider-style scoring uses swept wrist hits, timing windows, and combos. Targets follow movement peaks. Combined score gives equal weight to pose similarity and target accuracy.</p>
+<p><a href="./game.html?apollo=1">Open the separate Moon Rider experiment</a></p>
+<script type="module" src="./dance.mjs"></script></main></html>
