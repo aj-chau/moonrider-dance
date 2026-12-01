@@ -220,9 +220,19 @@ function paint(canvas,pose,time,showTargets){
   if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);}
   const ctx=canvas.getContext('2d');
   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
-  const unit=Math.min(width/5.8,height/6);
+  let unit=Math.min(width/5.8,height/6);
   const transform=showTargets?bodyTransform:{x:0,y:0,scale:1};
-  const xy=p=>[width/2+(p.x*transform.scale+transform.x)*unit,height*.25-(p.y*transform.scale+transform.y)*unit];
+  let xy=p=>[width/2+(p.x*transform.scale+transform.x)*unit,height*.25-(p.y*transform.scale+transform.y)*unit];
+  // Camera views invert shoulder normalization into the contained mirrored video.
+  if(showTargets && pose && rawPose && $('viewMode').value!=='avatar'){
+    const aspect=webcam.videoWidth/webcam.videoHeight;
+    const fit=Math.min(width/webcam.videoWidth,height/webcam.videoHeight);
+    const vw=webcam.videoWidth*fit,vh=webcam.videoHeight*fit;
+    const cx=(rawPose[11].x+rawPose[12].x)/2,cy=(rawPose[11].y+rawPose[12].y)/2;
+    const span=Math.hypot((rawPose[11].x-rawPose[12].x)*aspect,rawPose[11].y-rawPose[12].y);
+    unit=span*vh;
+    xy=p=>[(width-vw)/2+(1-cx)*vw+p.x*unit,(height-vh)/2+cy*vh-p.y*unit];
+  }
   const circle=(p,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(...xy(p),r,0,Math.PI*2);ctx.fill();};
   ctx.lineCap='round';ctx.lineJoin='round';
   if(pose && (!showTargets || $('viewMode').value!=='camera')){
