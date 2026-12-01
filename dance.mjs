@@ -223,8 +223,8 @@ function paint(canvas,pose,time,showTargets){
   let unit=Math.min(width/5.8,height/6);
   const transform=showTargets?bodyTransform:{x:0,y:0,scale:1};
   let xy=p=>[width/2+(p.x*transform.scale+transform.x)*unit,height*.25-(p.y*transform.scale+transform.y)*unit];
-  // Camera views invert shoulder normalization into the contained mirrored video.
-  if(showTargets && pose && rawPose && $('viewMode').value!=='avatar'){
+  // All player views share the contained mirrored camera coordinates.
+  if(showTargets && pose && rawPose){
     const aspect=webcam.videoWidth/webcam.videoHeight;
     const fit=Math.min(width/webcam.videoWidth,height/webcam.videoHeight);
     const vw=webcam.videoWidth*fit,vh=webcam.videoHeight*fit;
