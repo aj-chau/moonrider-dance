@@ -1,4 +1,14 @@
 export const limbs=[[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,25],[25,27],[24,26],[26,28]];
+export function bodyProjection(raw,width,height,videoWidth,videoHeight){
+  if(!raw||![11,12].every(i=>raw[i]?.visibility>.5)||!videoWidth||!videoHeight)return null;
+  const aspect=videoWidth/videoHeight;
+  const cx=(raw[11].x+raw[12].x)/2,cy=(raw[11].y+raw[12].y)/2;
+  const span=Math.hypot((raw[11].x-raw[12].x)*aspect,raw[11].y-raw[12].y);
+  if(!Number.isFinite(span)||span<.025)return null;
+  const fit=Math.min(width/videoWidth,height/videoHeight),vw=videoWidth*fit,vh=videoHeight*fit;
+  const unit=span*vh;
+  return {unit,xy:p=>[(width-vw)/2+(1-cx)*vw+p.x*unit,(height-vh)/2+cy*vh-p.y*unit]};
+}
 export function normalize(p,aspect=1){
   if(!p || ![11,12].every(i=>p[i]?.visibility>.5))return null;
   const cx=(p[11].x+p[12].x)/2,cy=(p[11].y+p[12].y)/2;

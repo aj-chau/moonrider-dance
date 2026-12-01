@@ -1,11 +1,10 @@
 import {FilesetResolver,PoseLandmarker} from './apollo/tracker/assets/vision_bundle.mjs';
-import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs,sequenceMatch} from './dance-core.mjs?v=sequence-1';
+import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs,sequenceMatch,bodyProjection} from './dance-core.mjs?v=body-anchor-1';
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
 const detectionFrame=document.createElement('canvas'),detectionContext=detectionFrame.getContext('2d');
 let debugMode=false,rawPose=null,measurements=[],debugUpdated=0,previousCapture=0;
-let calibration=null,bodyTransform={x:0,y:0,scale:1},lastDetection=0,videoCallback=null;
-$('recenter').onclick=()=>{calibration=null;lastPose=null;status('Face forward to center your avatar');};
+let lastDetection=0,videoCallback=null;
 let points=0,best=0,bursts=[],scoreKey='';
 let sequenceMode=false,poseHistory=[],sequenceResult=null,routineData=null;
 function readBest(){
@@ -172,7 +171,7 @@ $('camera').onclick=async()=>{
   try{
     await models();
     stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false});
-    webcam.srcObject=stream;await webcam.play();lastVideo=-1;calibration=null;
+    webcam.srcObject=stream;await webcam.play();lastVideo=-1;
     if(webcam.requestVideoFrameCallback)videoCallback=webcam.requestVideoFrameCallback(cameraFrame);
     stream.getVideoTracks()[0].onended=release;
     status('Camera ready. Keep shoulders, hips, and wrists visible.');
@@ -236,19 +235,12 @@ function paint(canvas,pose,time,showTargets){
   if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);}
   const ctx=canvas.getContext('2d');
   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
-  let unit=Math.min(width/5.8,height/6);
-  const transform=showTargets?bodyTransform:{x:0,y:0,scale:1};
-  let xy=p=>[width/2+(p.x*transform.scale+transform.x)*unit,height*.25-(p.y*transform.scale+transform.y)*unit];
-  // All player views share the contained mirrored camera coordinates.
-  if(showTargets && pose && rawPose){
-    const aspect=webcam.videoWidth/webcam.videoHeight;
-    const fit=Math.min(width/webcam.videoWidth,height/webcam.videoHeight);
-    const vw=webcam.videoWidth*fit,vh=webcam.videoHeight*fit;
-    const cx=(rawPose[11].x+rawPose[12].x)/2,cy=(rawPose[11].y+rawPose[12].y)/2;
-    const span=Math.hypot((rawPose[11].x-rawPose[12].x)*aspect,rawPose[11].y-rawPose[12].y);
-    unit=span*vh;
-    xy=p=>[(width-vw)/2+(1-cx)*vw+p.x*unit,(height-vh)/2+cy*vh-p.y*unit];
-  }
+  // Targets and avatar share the same live body anchor. Never draw player
+  // targets in stage coordinates when tracking is missing or stale.
+  const projection=showTargets && pose?bodyProjection(rawPose,width,height,webcam.videoWidth,webcam.videoHeight):null;
+  if(showTargets && !projection)return;
+  const unit=projection?.unit??Math.min(width/5.8,height/6);
+  const xy=projection?.xy??(p=>[width/2+p.x*unit,height*.25-p.y*unit]);
   const circle=(p,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(...xy(p),r,0,Math.PI*2);ctx.fill();};
   ctx.lineCap='round';ctx.lineJoin='round';
   if(pose && (!showTargets || $('viewMode').value!=='camera')){
@@ -313,12 +305,6 @@ function detectCamera(now){
   rawPose=raw;
   const aspect=webcam.videoWidth/webcam.videoHeight;
   latestPose=normalize(raw,aspect);
-  if(latestPose){
-    const cx=(raw[11].x+raw[12].x)/2,cy=(raw[11].y+raw[12].y)/2;
-    const span=Math.hypot((raw[11].x-raw[12].x)*aspect,raw[11].y-raw[12].y);
-    calibration??={cx,cy,span};
-    bodyTransform={x:(calibration.cx-cx)*aspect/calibration.span,y:(calibration.cy-cy)/calibration.span,scale:span/calibration.span};
-  }
   const elapsed=performance.now()-start;
   if(now-lastDetection>0)$('trackingStats').textContent=Math.round(1000/(now-lastDetection))+' pose FPS · '+Math.round(elapsed)+' ms inference';
   if(debugMode){
