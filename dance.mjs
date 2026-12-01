@@ -1,7 +1,17 @@
 import {FilesetResolver,PoseLandmarker} from './apollo/tracker/assets/vision_bundle.mjs';
-import {normalize,similarity,targetsFrom,segmentDistance,limbs} from './dance-core.mjs';
+import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs} from './dance-core.mjs';
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
+let points=0,best=0,bursts=[],scoreKey='';
+function readBest(){
+  scoreKey='dance-best-v2:'+($('demo').value || (($('file').files[0]?.name??'custom')+':'+($('file').files[0]?.size??0)));
+  try{best=Number(localStorage.getItem(scoreKey))||0;}catch{best=0;}
+}
+function award(target,now){
+  points+=100+Math.min(combo,20)*10;
+  if(points>best){best=points;try{localStorage.setItem(scoreKey,String(best));}catch{}}
+  bursts.push({x:target.x,y:target.y,hand:target.hand,at:now});
+}
 const status=text=>$('status').textContent=text;
 $('stageSize').oninput=()=>document.documentElement.style.setProperty('--stage-height',$('stageSize').value+'svh');
 $('fullscreen').onclick=async()=>{
@@ -44,7 +54,7 @@ $('demo').onchange=async()=>{
 function selectVideo(source){
   pause();samples=[];targets=[];reset();
   if(url?.startsWith('blob:'))URL.revokeObjectURL(url);
-  url=source;ref.src=source??'';
+  url=source;ref.src=source??'';readBest();metrics();
   status('Video selected. Analyze the routine before playing.');updateControls();
 }
 function applyView(){
@@ -58,7 +68,10 @@ async function models(){
   const files=await FilesetResolver.forVisionTasks('./apollo/tracker/assets/wasm');
   const options={baseOptions:{modelAssetPath:'./apollo/tracker/assets/pose.task'},numPoses:1};
   referenceModel=await PoseLandmarker.createFromOptions(files,{...options,runningMode:'IMAGE'});
-  try{liveModel=await PoseLandmarker.createFromOptions(files,{...options,runningMode:'VIDEO'});}
+  try{
+    try{liveModel=await PoseLandmarker.createFromOptions(files,{...options,baseOptions:{...options.baseOptions,delegate:'GPU'},runningMode:'VIDEO'});}
+    catch{liveModel=await PoseLandmarker.createFromOptions(files,{...options,runningMode:'VIDEO'});}
+  }
   catch(e){referenceModel.close();referenceModel=null;throw e;}
 }
 function updateControls(){
@@ -74,14 +87,12 @@ function pause(){
   running=false;ref.pause();lastPose=null;updateControls();
 }
 function reset(){
-  pause();total=judged=hits=misses=skipped=combo=peak=0;
+  pause();total=judged=hits=misses=skipped=combo=peak=0;points=0;bursts=[];
   targets.forEach(t=>{t.state='pending';t.observed=false;});metrics();
 }
 function metrics(){
   const dance=judged?Math.round(total/judged):null;
-  const rhythm=hits+misses?Math.round(100*hits/(hits+misses)):null;
-  const combined=dance!==null&&rhythm!==null?Math.round((dance+rhythm)/2):null;
-  $('metrics').textContent='Dance '+(dance??'—')+'% · Targets '+hits+'/'+(hits+misses)+' · Combo '+combo+' · Combined '+(combined??'—');
+  $('metrics').textContent='SCORE '+points.toLocaleString()+' · BEST '+best.toLocaleString()+' · COMBO '+combo+' · DANCE '+(dance??'—')+'%';
 }
 $('file').onchange=()=>{
   $('demo').value='';
@@ -158,29 +169,28 @@ ref.onended=()=>{
   $('result').textContent='Finished · '+hits+' targets hit · '+misses+' missed · '+skipped+' unscored during tracking loss · best combo '+peak+'. Play routine to retry.';
 };
 function score(pose,time,now){
-  const nearby=samples.filter(s=>Math.abs(s.t-time)<=.18*ref.playbackRate);
+  const nearby=samples.filter(s=>Math.abs(s.t-time)<=.3*ref.playbackRate);
   const matches=nearby.map(s=>similarity(pose,s.pose,$('focus').value==='full')).filter(v=>v!==null);
   if(matches.length){const weight=Math.min(.15,Math.max(0,(now-lastAt)/1000));total+=Math.max(...matches)*weight;judged+=weight;}
   const continuous=pose && lastPose && now-lastAt<180;
   for(const target of targets){
     if(target.state!=='pending')continue;
-    if(time>target.t+.20*ref.playbackRate){
+    if(time>target.t+hitWindow*ref.playbackRate){
       target.state=target.observed?'miss':'skipped';
       if(target.observed){misses++;combo=0;}else skipped++;
       continue;
     }
-    if(Math.abs(time-target.t)>.20*ref.playbackRate)continue;
+    if(Math.abs(time-target.t)>hitWindow*ref.playbackRate)continue;
     const wrist=pose?.[target.hand];
     if(!wrist?.visible)continue;
     target.observed=true;
     const before=continuous && lastPose[target.hand].visible?lastPose[target.hand]:wrist;
-    const speed=continuous?Math.hypot(wrist.x-before.x,wrist.y-before.y)*1000/Math.max(1,now-lastAt):0;
-    if(speed>.4*ref.playbackRate && segmentDistance(target,before,wrist)<.42){
-      target.state='hit';hits++;combo++;peak=Math.max(peak,combo);
+    if(judgeTarget(target,continuous?before:null,wrist,now-lastAt,time-target.t,ref.playbackRate)){
+      target.state='hit';hits++;combo++;peak=Math.max(peak,combo);award(target,now);
     }
   }
   lastPose=pose;lastAt=now;metrics();
-  status(matches.length?'Tracking · match the pose and wrist targets':'Tracking uncertain · show your shoulders, hips, and limbs');
+  status(matches.length?'':'Step into view');
 }
 function paint(canvas,pose,time,showTargets){
   const width=Math.round(canvas.clientWidth),height=Math.round(canvas.clientHeight);
@@ -221,10 +231,27 @@ function paint(canvas,pose,time,showTargets){
   }
   if(showTargets)for(const t of targets){
     const remaining=(t.t-time)/ref.playbackRate;
-    if(t.state!=='pending'||remaining<-.2||remaining>1)continue;
+    if(t.state!=='pending'||remaining < -hitWindow||remaining>1)continue;
     ctx.strokeStyle=t.hand===15?'#ff83bb':'#65dcff';ctx.lineWidth=4;
-    ctx.beginPath();ctx.arc(...xy(t),unit*(.25+Math.max(0,remaining)*.6),0,7);ctx.stroke();
-    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(...xy(t),unit*.25,0,7);ctx.stroke();ctx.globalAlpha=1;
+    const [tx,ty]=xy(t),size=unit*.6;
+    ctx.save();ctx.translate(tx,ty);ctx.rotate(Math.PI/4);
+    ctx.fillStyle=t.hand===15?'#ff55ab':'#40dfff';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=14;
+    ctx.fillRect(-size/2,-size/2,size,size);ctx.shadowBlur=0;ctx.strokeStyle='white';ctx.lineWidth=2;ctx.strokeRect(-size/2,-size/2,size,size);ctx.restore();
+    ctx.beginPath();ctx.arc(...xy(t),unit*(hitRadius+Math.max(0,remaining)*.5),0,7);ctx.stroke();
+    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(...xy(t),unit*hitRadius,0,7);ctx.stroke();ctx.globalAlpha=1;
+  }
+  if(showTargets){
+    const now=performance.now();bursts=bursts.filter(b=>now-b.at<650);
+    for(const burst of bursts){
+      const age=(now-burst.at)/650,[x,y]=xy(burst);
+      ctx.save();ctx.globalAlpha=1-age;ctx.fillStyle=burst.hand===15?'#ff55ab':'#40dfff';
+      for(let i=0;i<8;i++){
+        const angle=i*Math.PI/4,distance=unit*(.25+age*1.2);
+        ctx.save();ctx.translate(x+Math.cos(angle)*distance,y+Math.sin(angle)*distance+age*age*unit*.5);ctx.rotate(angle+age*3);
+        const size=unit*.18*(1-age);ctx.fillRect(-size/2,-size/2,size,size);ctx.restore();
+      }
+      ctx.fillStyle='white';ctx.font='900 '+Math.max(14,unit*.28)+'px system-ui';ctx.textAlign='center';ctx.fillText('NICE!',x,y-unit*(.5+age));ctx.restore();
+    }
   }
 }
 function tick(now){
@@ -235,8 +262,7 @@ function tick(now){
       if(running)score(latestPose,ref.currentTime,now);
     }
     paint($('overlay'),latestPose,ref.currentTime,true);
-    const index=Math.min(samples.length-1,Math.round(ref.currentTime/.125));
-    paint($('referenceOverlay'),samples[index]?.pose,ref.currentTime,false);
+
   }catch(e){pause();status(e.message);}
   requestAnimationFrame(tick);
 }

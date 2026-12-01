@@ -1,6 +1,6 @@
 export const limbs=[[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,25],[25,27],[24,26],[26,28]];
 export function normalize(p,aspect=1){
-  if(!p || ![11,12,23,24].every(i=>p[i]?.visibility>.5))return null;
+  if(!p || ![11,12].every(i=>p[i]?.visibility>.5))return null;
   const cx=(p[11].x+p[12].x)/2,cy=(p[11].y+p[12].y)/2;
   const scale=Math.hypot((p[11].x-p[12].x)*aspect,p[11].y-p[12].y);
   if(scale<.025)return null;
@@ -40,4 +40,12 @@ export function segmentDistance(p,a,b){
   const dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy;
   const t=length?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/length)):0;
   return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);
+}
+
+export const hitWindow=.35;
+export const hitRadius=.65;
+export function judgeTarget(target,previous,wrist,elapsed,offset,rate=1){
+  if(!previous?.visible || !wrist?.visible || elapsed<=0 || elapsed>=180 || Math.abs(offset)>hitWindow*rate)return false;
+  const speed=Math.hypot(wrist.x-previous.x,wrist.y-previous.y)*1000/elapsed;
+  return speed>.2*rate && segmentDistance(target,previous,wrist)<hitRadius;
 }
