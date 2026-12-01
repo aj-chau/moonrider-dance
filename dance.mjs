@@ -1,5 +1,5 @@
 import {FilesetResolver,PoseLandmarker} from './apollo/tracker/assets/vision_bundle.mjs';
-import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs} from './dance-core.mjs';
+import {normalize,similarity,targetsFrom,judgeTarget,hitWindow,hitRadius,limbs,sequenceMatch} from './dance-core.mjs?v=sequence-1';
 const $=id=>document.getElementById(id),ref=$('reference'),webcam=$('webcam');
 let referenceModel,liveModel,stream,url,samples=[],targets=[],running=false,busy=false,lastVideo=-1,lastPose=null,lastAt=0,total=0,judged=0,hits=0,misses=0,skipped=0,combo=0,peak=0,latestPose=null;
 const detectionFrame=document.createElement('canvas'),detectionContext=detectionFrame.getContext('2d');
@@ -7,8 +7,9 @@ let debugMode=false,rawPose=null,measurements=[],debugUpdated=0,previousCapture=
 let calibration=null,bodyTransform={x:0,y:0,scale:1},lastDetection=0,videoCallback=null;
 $('recenter').onclick=()=>{calibration=null;lastPose=null;status('Face forward to center your avatar');};
 let points=0,best=0,bursts=[],scoreKey='';
+let sequenceMode=false,poseHistory=[],sequenceResult=null,routineData=null;
 function readBest(){
-  scoreKey='dance-best-v2:'+($('demo').value || (($('file').files[0]?.name??'custom')+':'+($('file').files[0]?.size??0)));
+  scoreKey=(sequenceMode?'dance-best-sequence-v1:':'dance-best-v2:')+($('demo').value || (($('file').files[0]?.name??'custom')+':'+($('file').files[0]?.size??0)));
   try{best=Number(localStorage.getItem(scoreKey))||0;}catch{best=0;}
 }
 function award(target,now){
@@ -19,7 +20,7 @@ function award(target,now){
 const status=text=>$('status').textContent=text;
 
 $('debug').onclick=()=>{
-  debugMode=!debugMode;pause();
+  debugMode=!debugMode;
   document.body.classList.toggle('debug',debugMode);
   $('debug').setAttribute('aria-pressed',String(debugMode));
   $('debug').textContent=debugMode?'Exit debug':'Tracking debug';
@@ -43,11 +44,12 @@ function applySpeed(){
   ref.preservesPitch=true;
   $('speedValue').textContent=ref.playbackRate.toFixed(2)+'×';
   lastPose=null;
+  poseHistory=[];sequenceResult=null;
 }
 $('speed').oninput=applySpeed;
 ref.addEventListener('loadedmetadata',applySpeed);
 let catalog=[];
-fetch('./demos.json').then(r=>{if(!r.ok)throw Error('Demo catalog unavailable');return r.json();}).then(demos=>{
+fetch('./demos.json?v=sequence-1').then(r=>{if(!r.ok)throw Error('Demo catalog unavailable');return r.json();}).then(demos=>{
   catalog=demos;
   for(const demo of demos) $('demo').add(new Option(demo.title,demo.src));
   $('demoLabel').hidden=!demos.length;
@@ -63,15 +65,17 @@ $('demo').onchange=async()=>{
     const response=await fetch(entry.analysis);
     if(!response.ok)throw Error('Routine data unavailable. Use Analyze to rebuild it.');
     const data=await response.json();
-    if(data.version!==1 || !Array.isArray(data.samples) || !data.samples.length || !Array.isArray(data.targets))throw Error('Routine data incompatible. Analyze this video again.');
+    if(![1,2].includes(data.version) || !Array.isArray(data.samples) || !data.samples.length || !Array.isArray(data.targets))throw Error('Routine data incompatible. Analyze this video again.');
     if(url!==selected)return;
-    samples=data.samples;targets=data.targets;reset();status('Ready to dance');
+    routineData=data;sequenceMode=data.scoring==='upper-sequence-v1';
+    $('focus').disabled=sequenceMode;if(sequenceMode)$('focus').value='upper';
+    samples=data.samples;targets=data.targets;readBest();reset();status(sequenceMode?'Ready · Upper-body movement scoring':'Ready to dance');
   }catch(e){status(e.message);}
   finally{busy=false;updateControls();}
 
 };
 function selectVideo(source){
-  pause();samples=[];targets=[];reset();
+  pause();samples=[];targets=[];sequenceMode=false;routineData=null;$('focus').disabled=false;reset();
   if(url?.startsWith('blob:'))URL.revokeObjectURL(url);
   url=source;ref.src=source??'';readBest();metrics();
   status('Video selected. Analyze the routine before playing.');updateControls();
@@ -96,17 +100,18 @@ async function models(){
 function updateControls(){
   $('analyze').disabled=!url||busy||running;
   $('export').disabled=!samples.length||busy||running;
-  $('play').disabled=!samples.length||!stream||busy||running||debugMode;
+  $('play').disabled=!samples.length||!stream||busy||running;
   $('stop').disabled=!running;
   $('file').disabled=busy||running;
   $('demo').disabled=busy||running;
   $('camera').disabled=!!stream||busy;
 }
 function pause(){
-  running=false;ref.pause();lastPose=null;updateControls();
+  running=false;ref.pause();lastPose=null;poseHistory=[];sequenceResult=null;updateControls();
 }
 function reset(){
   pause();total=judged=hits=misses=skipped=combo=peak=0;points=0;bursts=[];
+  $('scoreDebug').textContent=sequenceMode?'Sequence: press Play to compare movement':'Classic wrist scoring';
   targets.forEach(t=>{t.state='pending';t.observed=false;});metrics();
 }
 function metrics(){
@@ -119,7 +124,7 @@ $('file').onchange=()=>{
   selectVideo(file?URL.createObjectURL(file):null);
 };
 $('export').onclick=()=>{
-  const data={version:1,interval:.125,duration:ref.duration,samples,targets:targets.map(({t,hand,x,y})=>({t,hand,x,y,state:'pending'}))};
+  const data={...(routineData??{version:1,interval:.125}),duration:ref.duration,samples,targets:targets.map(({t,hand,x,y})=>({t,hand,x,y,state:'pending'}))};
   const link=document.createElement('a'),download=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
   link.href=download;link.download='routine.pose.json';link.click();setTimeout(()=>URL.revokeObjectURL(download),1000);
 };
@@ -134,7 +139,7 @@ function seek(t){
   });
 }
 $('analyze').onclick=async()=>{
-  busy=true;samples=[];targets=[];updateControls();
+  busy=true;samples=[];targets=[];sequenceMode=false;routineData=null;$('focus').disabled=false;readBest();updateControls();
   try{
     await models();
     if(!Number.isFinite(ref.duration)||ref.duration<=0)throw Error('Wait for the video to load, then analyze again.');
@@ -187,11 +192,17 @@ $('play').onclick=async()=>{
 };
 ref.onended=()=>{
   pause();metrics();
-  $('result').textContent='Finished · '+hits+' targets hit · '+misses+' missed · '+skipped+' unscored during tracking loss · best combo '+peak+'. Play routine to retry.';
+  $('result').textContent='Finished · '+hits+' targets hit · '+misses+' missed · '+skipped+' unscored with insufficient tracking · best combo '+peak+'. Play routine to retry.';
 };
 function score(pose,time,now){
+  if(sequenceMode){
+    if(!pose||now-lastAt>=180)poseHistory=[];
+    poseHistory.push({t:time,pose});
+    poseHistory=poseHistory.filter(p=>p.t>=time-.65*ref.playbackRate);
+    sequenceResult=sequenceMatch(poseHistory,samples,time,ref.playbackRate);
+  }
   const nearby=samples.filter(s=>Math.abs(s.t-time)<=.3*ref.playbackRate);
-  const matches=nearby.map(s=>similarity(pose,s.pose,$('focus').value==='full')).filter(v=>v!==null);
+  const matches=sequenceMode?(sequenceResult?[sequenceResult.score]:[]):nearby.map(s=>similarity(pose,s.pose,$('focus').value==='full')).filter(v=>v!==null);
   if(matches.length){const weight=Math.min(.15,Math.max(0,(now-lastAt)/1000));total+=Math.max(...matches)*weight;judged+=weight;}
   const continuous=pose && lastPose && now-lastAt<180;
   for(const target of targets){
@@ -204,14 +215,19 @@ function score(pose,time,now){
     if(Math.abs(time-target.t)>hitWindow*ref.playbackRate)continue;
     const wrist=pose?.[target.hand];
     if(!wrist?.visible)continue;
+    if(sequenceMode&&!sequenceResult)continue;
     target.observed=true;
+    if(sequenceMode&&(sequenceResult.pose<65||sequenceResult.motion<45||sequenceResult.score<65))continue;
     const before=continuous && lastPose[target.hand].visible?lastPose[target.hand]:wrist;
     if(judgeTarget(target,continuous?before:null,wrist,now-lastAt,time-target.t,ref.playbackRate)){
       target.state='hit';hits++;combo++;peak=Math.max(peak,combo);award(target,now);
     }
   }
   lastPose=pose;lastAt=now;metrics();
-  status(matches.length?'':'Step into view');
+  $('scoreDebug').textContent=sequenceMode?(sequenceResult?
+    'Pose '+Math.round(sequenceResult.pose)+'% · Motion '+Math.round(sequenceResult.motion)+'% · Timing '+(sequenceResult.offsetMs>0?'+':'')+sequenceResult.offsetMs+' ms · Match '+Math.round(sequenceResult.score)+'%':
+    'Sequence: waiting for 0.4 s of clear upper-body movement'):'Classic wrist scoring';
+  status(matches.length?'':pose&&sequenceMode?'Waiting for a clear movement sequence':'Step into view');
 }
 function paint(canvas,pose,time,showTargets){
   const width=Math.round(canvas.clientWidth),height=Math.round(canvas.clientHeight);
@@ -352,6 +368,7 @@ function paintDebug(now){
       '\nCamera '+(webcam.videoWidth||0)+' × '+(webcam.videoHeight||0)+' · Pose '+(gap?(1000/gap).toFixed(1):'—')+' FPS · Inference '+average(recent,'inferenceMs').toFixed(1)+' ms'+
       '\nLast result '+(fresh?Math.round(now-lastDetection)+' ms ago':'stale')+' · Detection '+(recent.length?Math.round(detected/recent.length*100):0)+'% · Gaps >100 ms '+gaps.filter(v=>v.interval>100).length+
       '\nLocal measurement samples '+measurements.length+' / 1800';
+    if(sequenceMode)$('debugStats').textContent+='\n'+$('scoreDebug').textContent;
   }
 }
 function tick(now){
